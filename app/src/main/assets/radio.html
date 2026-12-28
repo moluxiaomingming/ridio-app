@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>模拟收音机</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:Arial,sans-serif}
+body{background:#111;color:#ddd;padding:16px}
+.wrap{max-width:900px;margin:auto;background:#222;border-radius:16px;padding:20px;border:2px solid #444}
+h1{text-align:center;color:#eee;margin-bottom:14px;font-size:22px}
+.lcd{background:#0b1a12;border:2px solid #333;border-radius:10px;padding:14px;display:flex;gap:12px;align-items:center}
+.ch{font-size:24px;font-weight:bold;color:#39ff88}
+.screen{flex:1;min-width:0}
+.name{font-size:18px;color:#ddd;word-break:break-all}
+.freq{font-size:16px;color:#bbb;margin-top:4px}
+#spectrum{width:100%;height:70px;background:#050505;border-radius:8px;margin-top:10px}
+.row{display:flex;gap:20px;margin-top:20px;align-items:center;flex-wrap:wrap}
+.knob{width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,#555,#111);border:3px solid #777;position:relative;cursor:pointer;user-select:none}
+.knob .num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;font-weight:bold}
+.knob .line{position:absolute;left:50%;top:8px;width:3px;height:24px;background:#39ff88;transform-origin:bottom center}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+button{padding:10px 14px;border-radius:8px;border:none;background:#2b6cb0;color:#fff;font-size:16px;cursor:pointer}
+button:disabled{background:#444;color:#999}
+.power{background:#c53030}
+.power.on{background:#2f855a}
+.list{margin-top:18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.item{background:#333;padding:10px;border-radius:8px;cursor:pointer}
+.item.active{outline:2px solid #39ff88}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>模拟收音机</h1>
+  <div class="lcd">
+    <div class="ch">CH <span id="ch">1</span></div>
+    <div class="screen">
+      <div class="name" id="name">请选择电台</div>
+      <div class="freq" id="freq">--</div>
+      <canvas id="spectrum"></canvas>
+    </div>
+  </div>
+  <div class="row">
+    <div class="knob" id="tuneKnob">
+      <div class="line" id="tuneLine"></div>
+      <div class="num" id="tuneNum">1</div>
+    </div>
+    <div class="knob" id="volKnob">
+      <div class="line" id="volLine"></div>
+      <div class="num" id="volNum">50</div>
+    </div>
+    <button class="power" id="powerBtn">电源</button>
+  </div>
+  <div class="list" id="list"></div>
+</div>
+
+<script>
+const stations = [
+  {name:"淄博私家车广播", freq:"FM106.7", url:"https://lhttp.qingting.fm/live/20327.mp3"},
+  {name:"淄博综合广播", freq:"FM100.3", url:"https://lhttp.qingting.fm/live/20326.mp3"},
+  {name:"中央人民广播电台 中国之声", freq:"AM639", url:"https://lhttp.qingting.fm/live/153.mp3"},
+  {name:"经济之声", freq:"AM855", url:"https://lhttp.qingting.fm/live/154.mp3"},
+  {name:"音乐之声", freq:"FM90.0", url:"https://lhttp.qingting.fm/live/155.mp3"}
+];
+
+let current = 0;
+let volume = 50;
+let powered = false;
+let audioCtx, analyser, dataArray;
+
+const listEl = document.getElementById("list");
+const nameEl = document.getElementById("name");
+const freqEl = document.getElementById("freq");
+const chEl = document.getElementById("ch");
+const tuneNum = document.getElementById("tuneNum");
+const tuneLine = document.getElementById("tuneLine");
+const volNum = document.getElementById("volNum");
+const volLine = document.getElementById("volLine");
+const powerBtn = document.getElementById("powerBtn");
+const canvas = document.getElementById("spectrum");
+const ctx = canvas.getContext("2d");
+
+function resizeCanvas(){
+  const r = canvas.getBoundingClientRect();
+  canvas.width = r.width;
+  canvas.height = r.height;
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+stations.forEach((s,i)=>{
+  const d = document.createElement("div");
+  d.className = "item";
+  d.innerText = s.name + " " + s.freq;
+  d.onclick = ()=>{ current=i; render(); play(); };
+  listEl.appendChild(d);
+});
+
+function render(){
+  const s = stations[current];
+  nameEl.innerText = s.name;
+  freqEl.innerText = s.freq;
+  chEl.innerText = current+1;
+  tuneNum.innerText = current+1;
+  tuneLine.style.transform = `rotate(${(current/(stations.length-1))*270-135}deg)`;
+  document.querySelectorAll(".item").forEach((el,i)=>el.classList.toggle("active",i===current));
+}
+
+function setVol(){
+  volNum.innerText = volume;
+  volLine.style.transform = `rotate(${(volume/100)*270-135}deg)`;
+  if(window.AndroidRadio) {
+    // 音量由系统媒体控制，这里只做显示
+  }
+}
+
+function play(){
+  if(!powered) return;
+  const s = stations[current];
+  if(window.AndroidRadio){
+    AndroidRadio.play(s.url, s.name);
+  }
+  if(!audioCtx){
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    dataArray = new Uint8Array(analyser.frequencyBinCount);
+  }
+  audioCtx.resume();
+  draw();
+}
+
+function stop(){
+  if(window.AndroidRadio) AndroidRadio.stop();
+}
+
+function draw(){
+  requestAnimationFrame(draw);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(!analyser || !powered) return;
+  analyser.getByteFrequencyData(dataArray);
+  const bars = 40;
+  const bw = canvas.width / bars;
+  for(let i=0;i<bars;i++){
+    const v = dataArray[Math.floor(i/dataArray.length*dataArray.length)] || 0;
+    const h = Math.max(2, v/255 * canvas.height);
+    ctx.fillStyle = "#39ff88";
+    ctx.fillRect(i*bw+2, canvas.height-h, bw-4, h);
+  }
+}
+
+powerBtn.onclick = ()=>{
+  powered = !powered;
+  powerBtn.classList.toggle("on", powered);
+  powerBtn.innerText = powered ? "关闭" : "电源";
+  if(powered) play(); else stop();
+};
+
+document.getElementById("tuneKnob").onclick = ()=>{
+  current = (current+1) % stations.length;
+  render();
+  if(powered) play();
+};
+
+document.getElementById("volKnob").onclick = ()=>{
+  volume = (volume + 10) % 110;
+  if(volume > 100) volume = 0;
+  setVol();
+};
+
+render();
+setVol();
+</script>
+</body>
+</html>
